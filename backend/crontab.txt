@@ -1,0 +1,4 @@
+# mtruyenhay scraper cron — runs daily at 3:00 AM Vietnam time (20:00 UTC)
+0 20 * * * cd /Users/test/Documents/mtruyenhay/backend && /opt/homebrew/bin/node scraper-real.js --update >> /Users/test/Documents/mtruyenhay/backend/logs/scraper.log 2>&1
+# sstruyen.net crawler — runs every 6 hours (1:00,7:00,13:00,19:00 UTC = 8:00,14:00,20:00,2:00 VN)
+0 1,7,13,19 * * * cd /Users/test/Documents/mtruyenhay/backend && /opt/homebrew/bin/node crawl-sstruyen.js --limit 5 >> /Users/test/Documents/mtruyenhay/backend/logs/sstruyen-crawl.log 2>&1

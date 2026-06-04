@@ -1,0 +1,131 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Dark mode is DEFAULT — light mode overrides */
+@layer base {
+  body {
+    @apply bg-[#1a1d29] text-gray-100 antialiased;
+  }
+  html.light body {
+    @apply bg-gray-50 text-gray-900;
+  }
+}
+
+@layer components {
+  /* Dark defaults */
+  .btn-primary {
+    @apply inline-flex items-center justify-center px-4 py-2 bg-primary-500 text-white font-medium rounded-lg hover:bg-primary-600 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2;
+  }
+  .btn-secondary {
+    @apply inline-flex items-center justify-center px-4 py-2 bg-[#2a2d3a] text-gray-200 font-medium rounded-lg hover:bg-[#3a3d4a] transition-colors duration-200;
+  }
+  .card {
+    @apply bg-[#2a2d3a] rounded-lg hover:bg-[#3a3d4a] transition-colors duration-200 overflow-hidden;
+  }
+  .input-field {
+    @apply w-full px-4 py-2 border border-gray-700 rounded-lg bg-[#2a2d3a] text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors;
+  }
+  .page-container {
+    @apply max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6;
+  }
+  .section-title {
+    @apply text-lg font-bold text-white mb-4 flex items-center gap-2;
+  }
+
+  /* Light mode overrides */
+  html.light .btn-secondary {
+    @apply bg-gray-200 text-gray-700 hover:bg-gray-300;
+  }
+  html.light .card {
+    @apply bg-white hover:bg-gray-50 shadow-sm;
+  }
+  html.light .input-field {
+    @apply bg-white border-gray-300 text-gray-900 focus:ring-primary-500;
+  }
+  html.light .section-title {
+    @apply text-gray-900;
+  }
+}
+
+/* Chapter content styling - Vietnamese reading optimized */
+.chapter-content {
+  @apply text-gray-200;
+  font-family: 'Segoe UI', 'Noto Sans', system-ui, -apple-system, sans-serif;
+  line-height: 1.8;
+  letter-spacing: 0.01em;
+  word-spacing: 0.02em;
+}
+html.light .chapter-content {
+  @apply text-gray-800;
+}
+.chapter-content p {
+  @apply mb-4 text-base md:text-lg;
+  line-height: inherit;
+  text-indent: 0;
+}
+
+/* Custom scrollbar - dark */
+::-webkit-scrollbar {
+  width: 8px;
+}
+::-webkit-scrollbar-track {
+  @apply bg-[#1a1d29];
+}
+::-webkit-scrollbar-thumb {
+  @apply bg-gray-700 rounded-full hover:bg-gray-600;
+}
+html.light ::-webkit-scrollbar-track {
+  @apply bg-gray-100;
+}
+html.light ::-webkit-scrollbar-thumb {
+  @apply bg-gray-400 hover:bg-gray-500;
+}
+
+/* Hide scrollbar for carousel */
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.hide-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* ConfirmModal animation */
+.animate-in {
+  animation: modalIn 0.2s ease-out;
+}
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* Toast animation */
+.animate-slide-in {
+  animation: slideIn 0.3s ease-out;
+}
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateX(100px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Horizontal scroll section arrows */
+.section-scroll {
+  scroll-behavior: smooth;
+  scroll-snap-type: x mandatory;
+}
+.section-scroll > * {
+  scroll-snap-align: start;
+}
