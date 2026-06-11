@@ -24,6 +24,7 @@ export default function PaymentSettingsTab() {
 
   const [config, setConfig] = useState({
     bankName: 'Vietcombank',
+    bankBin: '970436',
     accountNumber: '',
     accountName: '',
     methods: ['bank_transfer', 'qr_code'],
@@ -32,6 +33,7 @@ export default function PaymentSettingsTab() {
     zaloPayPhone: '',
     zaloPayName: '',
     sepayApiKey: '',
+    sepayConfigured: false,
     sepayWebhookUrl: '',
   });
   const [saving, setSaving] = useState(false);
@@ -41,7 +43,7 @@ export default function PaymentSettingsTab() {
 
   const loadConfig = async () => {
     try {
-      const res = await siteSettingsAPI.getPayment();
+      const res = await siteSettingsAPI.getPaymentAdmin();
       setConfig(res.data.data);
     } catch (err) {
       console.error(err);
@@ -67,6 +69,9 @@ export default function PaymentSettingsTab() {
     setSaving(true);
     try {
       await siteSettingsAPI.updatePayment(config);
+      if (config.sepayApiKey) {
+        setConfig(prev => ({ ...prev, sepayApiKey: '', sepayConfigured: true }));
+      }
       showToast('Đã lưu cấu hình thanh toán!');
     } catch (err) {
       showToast(err.response?.data?.message || 'Lỗi lưu cấu hình', 'error');
@@ -121,7 +126,7 @@ export default function PaymentSettingsTab() {
         <div className={`${cardBg} rounded-lg p-5 border ${border}`}>
           <h3 className={`font-semibold ${textMain} mb-3`}>🏦 Thông tin tài khoản ngân hàng</h3>
           <p className={`text-sm ${textMuted} mb-4`}>Hiển thị cho user khi chọn chuyển khoản hoặc quét QR.</p>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
               <label className={`block text-sm font-medium ${textMuted} mb-1`}>Ngân hàng</label>
               <input
@@ -131,6 +136,17 @@ export default function PaymentSettingsTab() {
                 placeholder="VD: Vietcombank"
                 className={`w-full px-3 py-2 rounded-lg border ${inputBg} focus:ring-2 focus:ring-primary-500 focus:border-primary-500`}
               />
+            </div>
+            <div>
+              <label className={`block text-sm font-medium ${textMuted} mb-1`}>BIN ngân hàng</label>
+              <input
+                type="text"
+                value={config.bankBin}
+                onChange={e => setConfig(prev => ({ ...prev, bankBin: e.target.value.replace(/\D/g, '') }))}
+                placeholder="VD: 970436"
+                className={`w-full px-3 py-2 rounded-lg border ${inputBg} focus:ring-2 focus:ring-primary-500 focus:border-primary-500 font-mono`}
+              />
+              <p className={`text-xs ${textMuted} mt-1`}>Mã BIN/NAPAS dùng để tạo VietQR</p>
             </div>
             <div>
               <label className={`block text-sm font-medium ${textMuted} mb-1`}>Số tài khoản</label>
@@ -233,25 +249,23 @@ export default function PaymentSettingsTab() {
                 type="password"
                 value={config.sepayApiKey}
                 onChange={e => setConfig(prev => ({ ...prev, sepayApiKey: e.target.value }))}
-                placeholder="API key từ my.sepay.vn"
+                placeholder={config.sepayConfigured ? 'Đã cấu hình - nhập để thay đổi' : 'API key từ my.sepay.vn'}
                 className={`w-full px-3 py-2 rounded-lg border ${inputBg} focus:ring-2 focus:ring-primary-500 focus:border-primary-500 font-mono`}
               />
-              <p className={`text-xs ${textMuted} mt-1`}>Lấy tại my.sepay.vn → Cài đặt → API Webhook</p>
+              <p className={`text-xs ${config.sepayConfigured ? 'text-emerald-500' : textMuted} mt-1`}>
+                {config.sepayConfigured ? 'API Key đã được lưu. Hệ thống không hiển thị lại khóa.' : 'Lấy tại my.sepay.vn → Cài đặt → API Webhook'}
+              </p>
             </div>
             <div>
               <label className={`block text-sm font-medium ${textMuted} mb-1`}>Webhook URL</label>
               <input
                 type="text"
                 value={config.sepayWebhookUrl || `${window.location.origin}/api/purchases/webhook/sepay`}
-                readOnly
-                onClick={e => {
-                  const url = config.sepayWebhookUrl || `${window.location.origin}/api/purchases/webhook/sepay`;
-                  navigator.clipboard.writeText(url);
-                  showToast('Đã copy Webhook URL!');
-                }}
-                className={`w-full px-3 py-2 rounded-lg border ${inputBg} opacity-70 cursor-pointer font-mono text-sm`}
+                onChange={e => setConfig(prev => ({ ...prev, sepayWebhookUrl: e.target.value }))}
+                onFocus={e => e.target.select()}
+                className={`w-full px-3 py-2 rounded-lg border ${inputBg} font-mono text-sm`}
               />
-              <p className={`text-xs ${textMuted} mt-1`}>Click để copy → Dán vào SePay Webhook config</p>
+              <p className={`text-xs ${textMuted} mt-1`}>Localhost cần thay bằng URL HTTPS của ngrok</p>
             </div>
           </div>
           <div className={`p-3 rounded-lg border ${isDark ? 'bg-emerald-900/20 border-emerald-800/50' : 'bg-emerald-50 border-emerald-200'}`}>

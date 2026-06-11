@@ -110,7 +110,7 @@ export default function PurchaseModal({ story, onClose }) {
       setShowConfirm(false);
 
       // Start polling for auto-confirmation if SePay is active
-      if (paymentConfig?.sepayApiKey) {
+      if (paymentConfig?.sepayEnabled) {
         // Polling handled by useEffect below
       }
     } catch (err) {
@@ -130,7 +130,7 @@ export default function PurchaseModal({ story, onClose }) {
 
   // Poll for purchase status (auto-confirm via SePay)
   useEffect(() => {
-    if (!purchase || purchase.paymentStatus === 'confirmed' || !paymentConfig?.sepayApiKey) return;
+    if (!purchase || purchase.paymentStatus === 'confirmed' || !paymentConfig?.sepayEnabled) return;
     let attempts = 0;
     const maxAttempts = 60; // 5 min at 5s interval
     const pollInterval = setInterval(async () => {
@@ -141,7 +141,7 @@ export default function PurchaseModal({ story, onClose }) {
       }
       try {
         const res = await purchasesAPI.check(story._id);
-        if (res.data?.data?.hasPurchase) {
+        if (res.data?.data?.hasAccess) {
           clearInterval(pollInterval);
           setPurchase(prev => ({ ...prev, paymentStatus: 'confirmed' }));
         }
@@ -150,7 +150,7 @@ export default function PurchaseModal({ story, onClose }) {
       }
     }, 5000);
     return () => clearInterval(pollInterval);
-  }, [purchase, paymentConfig?.sepayApiKey, story._id]);
+  }, [purchase, paymentConfig?.sepayEnabled, story._id]);
 
   const availableMethods = paymentConfig?.methods || ['bank_transfer'];
 
@@ -159,12 +159,15 @@ export default function PurchaseModal({ story, onClose }) {
   const [showZaloPayModal, setShowZaloPayModal] = useState(false);
 
   const getVietQRUrl = () => {
-    if (!paymentConfig?.accountNumber) return null;
-    const bankId = '970436'; // Vietcombank
-    const accNo = paymentConfig.accountNumber;
-    const amount = tier?.price || 100000;
-    const content = purchase?.transferInfo?.transferContent || `MUAROI ${story.slug.slice(0, 20)}`;
-    return `https://img.vietqr.io/image/${bankId}-${accNo}-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(content)}&accountName=${encodeURIComponent(paymentConfig.accountName || '')}`;
+    const transferInfo = purchase?.transferInfo;
+    const bankId = transferInfo?.bankBin || paymentConfig?.bankBin;
+    const accNo = transferInfo?.accountNumber || paymentConfig?.accountNumber;
+    if (!bankId) return null;
+    if (!accNo) return null;
+    const amount = purchase?.price || tier?.price || 100000;
+    const content = transferInfo?.transferContent || `MDT${story._id.slice(-10).toUpperCase()}`;
+    const accountName = transferInfo?.accountName || paymentConfig?.accountName || '';
+    return `https://img.vietqr.io/image/${bankId}-${accNo}-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(content)}&accountName=${encodeURIComponent(accountName)}`;
   };
 
   return (
@@ -398,8 +401,8 @@ export default function PurchaseModal({ story, onClose }) {
               )}
 
               {/* Waiting notice */}
-              <div className={`flex items-center gap-2 p-3 rounded-xl ${paymentConfig?.sepayApiKey ? (isDark ? 'bg-emerald-500/10 border border-emerald-500/30' : 'bg-emerald-50 border border-emerald-200') : (isDark ? 'bg-yellow-500/10 border border-yellow-500/30' : 'bg-amber-50 border border-amber-200')}`}>
-                {paymentConfig?.sepayApiKey ? (
+              <div className={`flex items-center gap-2 p-3 rounded-xl ${paymentConfig?.sepayEnabled ? (isDark ? 'bg-emerald-500/10 border border-emerald-500/30' : 'bg-emerald-50 border border-emerald-200') : (isDark ? 'bg-yellow-500/10 border border-yellow-500/30' : 'bg-amber-50 border border-amber-200')}`}>
+                {paymentConfig?.sepayEnabled ? (
                   <>
                     <FiCheck className="text-emerald-500 shrink-0" />
                     <p className={`text-sm ${isDark ? 'text-emerald-300' : 'text-emerald-700'}`}>

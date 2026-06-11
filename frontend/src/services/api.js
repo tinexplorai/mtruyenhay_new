@@ -164,6 +164,7 @@ export const siteSettingsAPI = {
   updateSiteName: (siteName) => API.put('/site-settings/site-name', { siteName }),
   updateContactEmail: (contactEmail) => API.put('/site-settings/contact-email', { contactEmail }),
   getPayment: () => API.get('/site-settings/payment'),
+  getPaymentAdmin: () => API.get('/site-settings/payment/admin'),
   updatePayment: (data) => API.put('/site-settings/payment', data),
   uploadLogo: (file) => {
     const formData = new FormData();

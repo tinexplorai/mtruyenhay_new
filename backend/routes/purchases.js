@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const router = express.Router();
 const auth = require('../middleware/auth');
 const admin = require('../middleware/admin');
@@ -19,12 +20,13 @@ emailService.initEmailService();
 
 // Helper: get payment config from DB
 async function getPaymentConfig() {
-  const keys = ['paymentBankName', 'paymentAccountNumber', 'paymentAccountName', 'paymentMethods', 'paymentMomoPhone', 'paymentMomoName', 'paymentZaloPayPhone', 'paymentZaloPayName', 'sepayApiKey'];
+  const keys = ['paymentBankName', 'paymentBankBin', 'paymentAccountNumber', 'paymentAccountName', 'paymentMethods', 'paymentMomoPhone', 'paymentMomoName', 'paymentZaloPayPhone', 'paymentZaloPayName', 'sepayApiKey'];
   const settings = await SiteSetting.find({ key: { $in: keys } }).lean();
   const result = {};
   for (const s of settings) result[s.key] = s.value;
   return {
     bankName: result.paymentBankName || 'Vietcombank',
+    bankBin: result.paymentBankBin || '970436',
     accountNumber: result.paymentAccountNumber || '',
     accountName: result.paymentAccountName || '',
     methods: result.paymentMethods || ['bank_transfer', 'qr_code'],
@@ -32,8 +34,19 @@ async function getPaymentConfig() {
     momoName: result.paymentMomoName || '',
     zaloPayPhone: result.paymentZaloPayPhone || '',
     zaloPayName: result.paymentZaloPayName || '',
-    sepayApiKey: result.sepayApiKey || '', // truthy = SePay active
+    sepayEnabled: !!(result.sepayApiKey || process.env.SEPAY_API_KEY),
   };
+}
+
+function createPaymentCode() {
+  return `MDT${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+}
+
+function safeSecretEqual(received, expected) {
+  const receivedBuffer = Buffer.from(received || '');
+  const expectedBuffer = Buffer.from(expected || '');
+  return receivedBuffer.length === expectedBuffer.length
+    && crypto.timingSafeEqual(receivedBuffer, expectedBuffer);
 }
 
 // Helper: get purchase config from DB (tiers, freeChapterLimit, duration)
@@ -154,6 +167,13 @@ router.post(
       if (existingPurchase.paymentStatus === 'pending') {
         // Return existing pending order with updated payment config
         const paymentConfig = await getPaymentConfig();
+        if (['bank_transfer', 'qr_code'].includes(existingPurchase.paymentMethod)) {
+          existingPurchase.transferInfo.bankName = paymentConfig.bankName;
+          existingPurchase.transferInfo.bankBin = paymentConfig.bankBin;
+          existingPurchase.transferInfo.accountNumber = paymentConfig.accountNumber;
+          existingPurchase.transferInfo.accountName = paymentConfig.accountName;
+          await existingPurchase.save();
+        }
         const existingData = existingPurchase.toObject();
         existingData.paymentConfig = paymentConfig;
         return res.status(400).json({
@@ -168,6 +188,7 @@ router.post(
     const purchaseConfig = await getPurchaseConfig();
     const { tier, price } = Purchase.getPriceTier(story.chapterCount, purchaseConfig.tiers);
     const paymentConfig = await getPaymentConfig();
+    const paymentCode = createPaymentCode();
 
     // Generate transfer content based on payment method
     let transferContent = '';
@@ -175,11 +196,11 @@ router.post(
 
     switch (method) {
       case 'bank_transfer':
-        transferContent = `MUAROI ${story.slug.slice(0, 20)} ${req.user.id.slice(-6)}`;
+        transferContent = paymentCode;
         paymentNote = 'Chuyển khoản ngân hàng';
         break;
       case 'qr_code':
-        transferContent = `QR ${story.slug.slice(0, 15)} ${req.user.id.slice(-6)}`;
+        transferContent = paymentCode;
         paymentNote = 'Quét mã QR chuyển khoản';
         break;
       case 'momo':
@@ -200,8 +221,10 @@ router.post(
       tier,
       paymentMethod: method,
       paymentStatus: 'pending',
+      paymentCode: ['bank_transfer', 'qr_code'].includes(method) ? paymentCode : undefined,
       transferInfo: {
         bankName: paymentConfig.bankName,
+        bankBin: paymentConfig.bankBin,
         accountNumber: paymentConfig.accountNumber,
         accountName: paymentConfig.accountName,
         transferContent,
@@ -399,119 +422,132 @@ router.post(
 router.post(
   '/webhook/sepay',
   catchAsync(async (req, res) => {
-    // SePay API key validation — check DB first, fallback to env
     const sepaySetting = await SiteSetting.findOne({ key: 'sepayApiKey' }).lean();
     const sepayApiKey = sepaySetting?.value || process.env.SEPAY_API_KEY;
-    if (sepayApiKey) {
-      const authHeader = req.headers.authorization;
-      if (!authHeader || authHeader !== `Bearer ${sepayApiKey}`) {
-        console.warn('[SePay] Unauthorized webhook attempt');
-        return res.status(401).json({ success: false, message: 'Unauthorized' });
-      }
+    if (!sepayApiKey) {
+      console.error('[SePay] Webhook rejected because API key is not configured');
+      return res.status(503).json({ success: false, message: 'SePay is not configured' });
+    }
+
+    const authHeader = req.headers.authorization || '';
+    const authMatch = authHeader.match(/^Apikey\s+(.+)$/i);
+    if (!authMatch || !safeSecretEqual(authMatch[1].trim(), sepayApiKey)) {
+      console.warn('[SePay] Unauthorized webhook attempt');
+      return res.status(401).json({ success: false, message: 'Unauthorized' });
     }
 
     const {
-      id,              // SePay transaction ID
-      gateway,         // Bank code (VCB, BIDV, TCJ...)
-      transactionDate,  // Transaction datetime
-      accountNumber,   // Bank account number
-      amount,          // Transfer amount
-      content,         // Transfer content/reference
-      transferType,    // "in" = money in, "out" = money out
-      description,     // Bank description
-      subAccount,      // Sub account (same as accountNumber for personal)
-      code,            // Bank transaction code (FT...)
+      id,
+      gateway,
+      transactionDate,
+      accountNumber,
+      transferAmount,
+      content,
+      transferType,
+      subAccount,
+      referenceCode,
     } = req.body;
 
     console.log('[SePay] Webhook received:', {
-      id, gateway, accountNumber, amount, content, transferType,
+      id, gateway, accountNumber, transferAmount, content, transferType,
     });
 
-    // Only process incoming transfers
     if (transferType !== 'in') {
       return res.json({ success: true, message: 'Ignored: not an incoming transfer' });
     }
 
-    // Validate required fields
-    if (!accountNumber || !amount || !content) {
-      return res.status(400).json({ success: false, message: 'Missing required fields' });
+    const amount = Number(transferAmount);
+    if (id == null || !accountNumber || !Number.isFinite(amount) || amount <= 0 || !content) {
+      return res.status(400).json({ success: false, message: 'Missing or invalid required fields' });
     }
 
-    // Verify account number matches our payment account
     const accountSetting = await SiteSetting.findOne({ key: 'paymentAccountNumber' }).lean();
-    const expectedAccount = accountSetting?.value || process.env.PAYMENT_ACCOUNT_NUMBER || '0711001708239';
-    if (accountNumber !== expectedAccount && subAccount !== expectedAccount) {
+    const expectedAccount = String(accountSetting?.value || process.env.PAYMENT_ACCOUNT_NUMBER || '').trim();
+    if (!expectedAccount) {
+      return res.status(503).json({ success: false, message: 'Payment account is not configured' });
+    }
+    if (String(accountNumber).trim() !== expectedAccount && String(subAccount || '').trim() !== expectedAccount) {
       return res.json({ success: true, message: 'Ignored: account number mismatch' });
     }
 
-    // Parse transfer content to find matching purchase
-    // Format: "MUAROI story-slug userIdSuffix" or "QR story-slug userIdSuffix"
-    const contentStr = content.trim();
-    const matchPrefix = contentStr.startsWith('MUAROI') ? 'MUAROI' : contentStr.startsWith('QR') ? 'QR' : null;
-
-    if (!matchPrefix) {
-      console.log('[SePay] Transfer content does not match purchase format:', contentStr);
-      return res.json({ success: true, message: 'Ignored: not a purchase transfer' });
+    const sepayId = String(id);
+    const processedPurchase = await Purchase.findOne({ 'transferInfo.sepayId': sepayId }).lean();
+    if (processedPurchase) {
+      return res.json({ success: true, message: 'Already processed' });
     }
 
-    const parts = contentStr.split(/\s+/);
-    if (parts.length < 3) {
-      return res.json({ success: true, message: 'Ignored: invalid content format' });
+    const contentStr = String(content).trim().toUpperCase();
+    const paymentCodeMatch = contentStr.match(/\b(?:MDT|MTH)[A-F0-9]{10}\b/);
+    let matchingPurchase = null;
+
+    if (paymentCodeMatch) {
+      matchingPurchase = await Purchase.findOne({
+        paymentCode: paymentCodeMatch[0],
+        paymentStatus: 'pending',
+        paymentMethod: { $in: ['bank_transfer', 'qr_code'] },
+        'transferInfo.accountNumber': expectedAccount,
+      });
+    } else {
+      // Compatibility for pending orders created before unique payment codes were introduced.
+      const legacyCandidates = await Purchase.find({
+        paymentCode: { $exists: false },
+        paymentStatus: 'pending',
+        paymentMethod: { $in: ['bank_transfer', 'qr_code'] },
+        'transferInfo.accountNumber': expectedAccount,
+      });
+      matchingPurchase = legacyCandidates.find((purchase) => (
+        String(purchase.transferInfo?.transferContent || '').trim().length > 0
+        && contentStr.includes(String(purchase.transferInfo.transferContent).trim().toUpperCase())
+        && Math.abs(purchase.price - amount) < 1
+      )) || null;
     }
 
-    const userIdSuffix = parts[parts.length - 1]; // Last part is user ID suffix
-
-    // Find pending purchases matching this user and account
-    const purchases = await Purchase.find({
-      paymentStatus: 'pending',
-      'transferInfo.accountNumber': expectedAccount,
-      'transferInfo.transferContent': { $regex: new RegExp(`${matchPrefix}.*${userIdSuffix}$`) },
-    }).populate('story').populate('user');
-
-    if (purchases.length === 0) {
+    if (!matchingPurchase) {
       console.log('[SePay] No matching pending purchase found for:', contentStr);
       return res.json({ success: true, message: 'No matching purchase found' });
     }
 
-    // Match by amount
-    const matchingPurchase = purchases.find(p => Math.abs(p.price - amount) < 1);
-
-    if (!matchingPurchase) {
-      console.log('[SePay] Amount mismatch. Received:', amount, 'Expected:', purchases.map(p => p.price));
-      return res.json({
-        success: true,
-        message: 'Amount mismatch. Expected: ' + purchases.map(p => p.price).join(' or '),
-      });
+    if (Math.abs(matchingPurchase.price - amount) >= 1) {
+      console.log('[SePay] Amount mismatch. Received:', amount, 'Expected:', matchingPurchase.price);
+      return res.json({ success: true, message: `Amount mismatch. Expected: ${matchingPurchase.price}` });
     }
 
-    // Prevent double-confirm (race condition)
-    if (matchingPurchase.paymentStatus === 'confirmed') {
-      return res.json({ success: true, message: 'Already confirmed' });
+    const purchaseConfig = await getPurchaseConfig();
+    const purchase = await Purchase.findOneAndUpdate({
+      _id: matchingPurchase._id,
+      paymentStatus: 'pending',
+      'transferInfo.sepayId': { $exists: false },
+    }, {
+      $set: {
+        paymentStatus: 'confirmed',
+        confirmedAt: new Date(),
+        confirmedBy: 'sepay',
+        expiresAt: new Date(Date.now() + purchaseConfig.durationDays * 24 * 60 * 60 * 1000),
+        'transferInfo.sepayId': sepayId,
+        'transferInfo.transactionId': referenceCode || `SEPAY-${sepayId}`,
+        'transferInfo.receivedAmount': amount,
+        'transferInfo.transactionTime': transactionDate ? new Date(transactionDate) : new Date(),
+        'transferInfo.gateway': gateway || '',
+      },
+    }, { new: true }).populate('story').populate('user');
+
+    if (!purchase) {
+      return res.json({ success: true, message: 'Already processed' });
     }
 
-    // Auto-confirm the purchase
-    matchingPurchase.paymentStatus = 'confirmed';
-    matchingPurchase.confirmedAt = new Date();
-    matchingPurchase.confirmedBy = 'sepay';
-    matchingPurchase.transferInfo.transactionId = code || `SEPAY-${id}`;
-    matchingPurchase.transferInfo.transactionTime = transactionDate ? new Date(transactionDate) : new Date();
-    matchingPurchase.transferInfo.gateway = gateway || '';
-    await matchingPurchase.save();
-
-    console.log('[SePay] ✅ Auto-confirmed purchase:', matchingPurchase._id,
-      '| Story:', matchingPurchase.story?.title,
-      '| User:', matchingPurchase.user?.username,
+    console.log('[SePay] Auto-confirmed purchase:', purchase._id,
+      '| Story:', purchase.story?.title,
+      '| User:', purchase.user?.username,
       '| Amount:', amount);
 
-    // Send confirmation email
     try {
-      if (matchingPurchase.user && matchingPurchase.user.email) {
+      if (purchase.user && purchase.user.email) {
         const emailData = emailService.renderPurchaseConfirmedEmail(
-          matchingPurchase.user,
-          matchingPurchase,
-          matchingPurchase.story
+          purchase.user,
+          purchase,
+          purchase.story
         );
-        emailService.sendEmail({ to: matchingPurchase.user.email, ...emailData }).catch(err => {
+        emailService.sendEmail({ to: purchase.user.email, ...emailData }).catch(err => {
           console.error('[SePay] Email send failed:', err.message);
         });
       }
@@ -522,7 +558,7 @@ router.post(
     res.json({
       success: true,
       message: 'Purchase auto-confirmed via SePay',
-      purchaseId: matchingPurchase._id,
+      purchaseId: purchase._id,
     });
   })
 );

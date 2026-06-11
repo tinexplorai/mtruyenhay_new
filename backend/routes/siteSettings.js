@@ -192,7 +192,7 @@ router.delete(
 router.get(
   '/payment',
   catchAsync(async (req, res) => {
-    const keys = ['paymentBankName', 'paymentAccountNumber', 'paymentAccountName', 'paymentMethods', 'paymentMomoPhone', 'paymentMomoName', 'paymentZaloPayPhone', 'paymentZaloPayName', 'paymentVNPayUrl', 'paymentVNPayTmnCode', 'sepayApiKey', 'sepayWebhookUrl'];
+    const keys = ['paymentBankName', 'paymentBankBin', 'paymentAccountNumber', 'paymentAccountName', 'paymentMethods', 'paymentMomoPhone', 'paymentMomoName', 'paymentZaloPayPhone', 'paymentZaloPayName', 'paymentVNPayUrl', 'paymentVNPayTmnCode', 'sepayApiKey'];
     const settings = await SiteSetting.find({ key: { $in: keys } }).lean();
     const result = {};
     for (const s of settings) result[s.key] = s.value;
@@ -201,6 +201,7 @@ router.get(
       success: true,
       data: {
         bankName: result.paymentBankName || '',
+        bankBin: result.paymentBankBin || '970436',
         accountNumber: result.paymentAccountNumber || '',
         accountName: result.paymentAccountName || '',
         methods: result.paymentMethods || ['bank_transfer', 'qr_code'],
@@ -210,7 +211,39 @@ router.get(
         zaloPayName: result.paymentZaloPayName || '',
         vnPayUrl: result.paymentVNPayUrl || '',
         vnPayTmnCode: result.paymentVNPayTmnCode || '',
-        sepayApiKey: result.sepayApiKey || '',
+        sepayEnabled: !!(result.sepayApiKey || process.env.SEPAY_API_KEY),
+      },
+    });
+  })
+);
+
+// GET /api/site-settings/payment/admin - Admin: get payment config without exposing secrets
+router.get(
+  '/payment/admin',
+  auth,
+  admin,
+  catchAsync(async (req, res) => {
+    const keys = ['paymentBankName', 'paymentBankBin', 'paymentAccountNumber', 'paymentAccountName', 'paymentMethods', 'paymentMomoPhone', 'paymentMomoName', 'paymentZaloPayPhone', 'paymentZaloPayName', 'paymentVNPayUrl', 'paymentVNPayTmnCode', 'sepayApiKey', 'sepayWebhookUrl'];
+    const settings = await SiteSetting.find({ key: { $in: keys } }).lean();
+    const result = {};
+    for (const s of settings) result[s.key] = s.value;
+
+    res.json({
+      success: true,
+      data: {
+        bankName: result.paymentBankName || '',
+        bankBin: result.paymentBankBin || '970436',
+        accountNumber: result.paymentAccountNumber || '',
+        accountName: result.paymentAccountName || '',
+        methods: result.paymentMethods || ['bank_transfer', 'qr_code'],
+        momoPhone: result.paymentMomoPhone || '',
+        momoName: result.paymentMomoName || '',
+        zaloPayPhone: result.paymentZaloPayPhone || '',
+        zaloPayName: result.paymentZaloPayName || '',
+        vnPayUrl: result.paymentVNPayUrl || '',
+        vnPayTmnCode: result.paymentVNPayTmnCode || '',
+        sepayApiKey: '',
+        sepayConfigured: !!(result.sepayApiKey || process.env.SEPAY_API_KEY),
         sepayWebhookUrl: result.sepayWebhookUrl || '',
       },
     });
@@ -224,7 +257,7 @@ router.put(
   admin,
   catchAsync(async (req, res) => {
     const {
-      bankName, accountNumber, accountName,
+      bankName, bankBin, accountNumber, accountName,
       methods,
       momoPhone, momoName,
       zaloPayPhone, zaloPayName,
@@ -234,6 +267,7 @@ router.put(
 
     const updates = {
       paymentBankName: bankName,
+      paymentBankBin: bankBin,
       paymentAccountNumber: accountNumber,
       paymentAccountName: accountName,
       paymentMethods: methods,
@@ -243,9 +277,12 @@ router.put(
       paymentZaloPayName: zaloPayName,
       paymentVNPayUrl: vnPayUrl,
       paymentVNPayTmnCode: vnPayTmnCode,
-      sepayApiKey: sepayApiKey,
       sepayWebhookUrl: sepayWebhookUrl,
     };
+
+    if (typeof sepayApiKey === 'string' && sepayApiKey.trim()) {
+      updates.sepayApiKey = sepayApiKey.trim();
+    }
 
     for (const [key, value] of Object.entries(updates)) {
       if (value !== undefined && value !== null) {

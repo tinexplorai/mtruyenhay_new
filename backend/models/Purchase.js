@@ -39,14 +39,22 @@ const purchaseSchema = new mongoose.Schema(
       default: 'pending',
       index: true,
     },
+    paymentCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+    },
     // Bank transfer details
     transferInfo: {
       bankName: { type: String, default: 'Vietcombank' },
+      bankBin: { type: String },
       accountNumber: { type: String, default: '0711001708239' },
       accountName: { type: String, default: 'NGUYEN VAN A' },
       transferContent: { type: String }, // e.g. "MUAROI storyId userId"
       amount: { type: Number },
       transactionId: { type: String }, // Bank transaction code (FT...) or SePay/external ID
+      sepayId: { type: String }, // SePay webhook transaction ID for idempotency
+      receivedAmount: { type: Number },
       transactionTime: { type: Date }, // Actual bank transaction time
       gateway: { type: String }, // Bank code from SePay (VCB, BIDV...)
     },
@@ -72,6 +80,8 @@ const purchaseSchema = new mongoose.Schema(
 
 // Compound unique index: one user can only buy one story once (active)
 purchaseSchema.index({ user: 1, story: 1, paymentStatus: 1 });
+purchaseSchema.index({ paymentCode: 1 }, { unique: true, sparse: true });
+purchaseSchema.index({ 'transferInfo.sepayId': 1 }, { unique: true, sparse: true });
 
 // Method to check if purchase is active
 purchaseSchema.methods.isActive = function () {
